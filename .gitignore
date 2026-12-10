@@ -1,0 +1,14 @@
+# 输出与临时目录
+output/
+_tmp_ab_compare_*/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Excel 临时锁文件与系统文件
+~$*.xlsx
+~$*.xlsm
+.DS_Store
+Thumbs.db
