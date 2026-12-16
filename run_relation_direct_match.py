@@ -76,6 +76,7 @@ ID_COL_ALIASES = ["编号"]
 # 新增输出字段
 MATCH_WORD_COL = "match_word"
 RECORD_DIRECT_COL = "record_direct"
+RULE1_ONE_TO_ONE_RECORD = "rule1:1-1"  # 内部标记：规则 1 产出的 1-1（展示为 1-1 / 60%）
 EID_DIRECT_COL = "eid_direct"  # 内部处理用，最终列不保留
 THIRD_KEY_COL = "第三次匹配key"
 THIRD_TYPE_COL = "第三次匹配类型"
@@ -372,7 +373,7 @@ def clear_output_columns(ws, col_indices: list[int]):
         return
     for row_idx in range(2, ws.max_row + 1):
         for col_idx in col_indices:
-            ws.cell(row=row_idx, column=col_idx, value=None)
+            ws.cell(row=row_idx, column=col_idx).value = None
 
 
 def get_input_files(input_path: str) -> list[str]:
@@ -434,11 +435,52 @@ def detect_current_year(years: list[str]) -> str:
     return ""
 
 
-def get_record_value_by_year(key: str, year: str, key_year_counter: dict[tuple[str, str], int], years_for_key: dict[str, set[str]]) -> str:
+def is_allowed_counterpart_year(year: str, other_year: str, current_year: str = "") -> bool:
     """
-    只在不同年份之间比较。
+    判断 other_year 是否允许作为 year 的跨年比对目标年份（双向对称过滤）。
+
+    规则：
+    1) 同年份不比对；
+    2) 未指定 HISTORY_YEAR_VALUE 时，任何非同年份均可比对；
+    3) 指定了 HISTORY_YEAR_VALUE 时：
+       - 若当前行属于 A/当前年，则只与 HISTORY_YEAR_VALUE（历史年）比对；
+       - 若当前行属于 B/历史年（等于 HISTORY_YEAR_VALUE），则只与 current_year（当前年）比对；
+       - 若存在既非 current_year 也非 HISTORY_YEAR_VALUE 的其他年份，不参与双方互配。
+    """
+    y_norm = normalize_year_value(year)
+    oy_norm = normalize_year_value(other_year)
+    if not y_norm or not oy_norm or oy_norm == y_norm:
+        return False
+
+    hist_norm = normalize_year_value(HISTORY_YEAR_VALUE)
+    if not hist_norm:
+        return True
+
+    cur_norm = normalize_year_value(current_year)
+    if cur_norm:
+        if y_norm == cur_norm:
+            return oy_norm == hist_norm
+        if y_norm == hist_norm:
+            return oy_norm == cur_norm
+        return False
+
+    # 兜底：外部旧调用未传 current_year 时，历史年与非历史年双向对称比对。
+    if y_norm == hist_norm:
+        return oy_norm != hist_norm
+    return oy_norm == hist_norm
+
+
+def get_record_value_by_year(
+    key: str,
+    year: str,
+    key_year_counter: dict[tuple[str, str], int],
+    years_for_key: dict[str, set[str]],
+    current_year: str = "",
+) -> str:
+    """
+    只在不同年份之间比较（按 HISTORY_YEAR_VALUE 双向对称过滤）。
     current_n = 当前行所在年份中该 key 的数量；
-    other_n   = 其他年份中该 key 的总数量。
+    other_n   = 允许比对的对侧年份中该 key 的总数量。
     """
     if not key:
         return "unique"
@@ -446,9 +488,7 @@ def get_record_value_by_year(key: str, year: str, key_year_counter: dict[tuple[s
     current_n = key_year_counter.get((key, year), 0)
     other_n = 0
     for other_year in years_for_key.get(key, set()):
-        if other_year == year:
-            continue
-        if HISTORY_YEAR_VALUE and normalize_year_value(other_year) != normalize_year_value(HISTORY_YEAR_VALUE):
+        if not is_allowed_counterpart_year(year, other_year, current_year):
             continue
         other_n += key_year_counter.get((key, other_year), 0)
 
@@ -493,12 +533,20 @@ def merge_backfill_value(old_value, new_value, sep=";") -> str:
 
 
 def standardize_third_record(raw):
-    """第三轮：matched -> 90%，1-1 -> matched/60%，其他 x-y -> 1-n。"""
+    """
+    第三轮展示标准化：
+    - matched    -> ('matched', 0.90)  # 初始 direct_key 精确 1-1
+    - 1-1        -> ('matched', 0.60)  # 规则 2（排除法）剩余 1-1
+    - rule1:1-1  -> ('1-1', 0.60)      # 规则 1（仅 matched/unique 且单年 unique）1-1
+    - 其他 x-y   -> ('1-n', None)
+    """
     raw = normalize_value(raw)
     if raw == 'matched':
         return 'matched', 0.90
     if raw == '1-1':
         return 'matched', 0.60
+    if raw == RULE1_ONE_TO_ONE_RECORD:
+        return '1-1', 0.60
     if re.fullmatch(r'\d+-\d+', raw):
         return '1-n', None
     return raw, None
@@ -539,15 +587,11 @@ def is_history_year(year: str, current_year: str) -> bool:
     return True
 
 
-def collect_other_year_items(rows_by_key_year, years_for_key, key, year, current_year=None):
-    """按 key 取当前年份以外、且符合 HISTORY_YEAR_VALUE 限制的行。"""
+def collect_other_year_items(rows_by_key_year, years_for_key, key, year, current_year=""):
+    """按 key 取当前年份以外、且符合 HISTORY_YEAR_VALUE 双向对称限制的行。"""
     out = []
-    year_norm = normalize_year_value(year)
     for other_year in years_for_key.get(key, set()):
-        other_year_norm = normalize_year_value(other_year)
-        if other_year_norm == year_norm:
-            continue
-        if HISTORY_YEAR_VALUE and other_year_norm != normalize_year_value(HISTORY_YEAR_VALUE):
+        if not is_allowed_counterpart_year(year, other_year, current_year):
             continue
         out.extend(rows_by_key_year.get((key, other_year), []))
     return out
@@ -560,10 +604,12 @@ def apply_direct_record_post_rules(direct_rows, current_year: str):
     初始 record_direct：按“历年匹配key + match_word集合key”跨年份匹配。
     新增规则：
     1）如果同一历年匹配key组内，初始结果只有 matched/unique，且 unique 全部集中在某一年，
-       则把原 unique 行改成 x-y：x=该年 unique 行数，y=同组另一年总行数；
-       如果 unique 年是 A/当前年，则 eid_direct 填同组 B/历史年编号。
+       则把原 unique 行改成 x-y：x=该年 unique 行数，y=同组另一年总行数（不剔除已匹配行）；
+       若 x-y 为 1-1，内部标记为 rule1:1-1（最终第三次匹配类型输出为 1-1、相似度保留 60%），
+       否则输出 1-n（相似度留空）；如果 unique 年是 A/当前年，则 eid_direct 填同组 B/历史年编号。
     2）其他情况：忽略初始 matched 行，对剩余非 matched 行按“历年匹配key”重新统计各年份数量，
-       不再看 match_word，写成 z-w；A/当前年行的 eid_direct 填对应 B/历史年非 matched 行编号。
+       不再看 match_word，写成 z-w（若为 1-1 则输出 matched / 60%，否则输出 1-n）；
+       A/当前年行的 eid_direct 填对应 B/历史年非 matched 行编号。
     """
     rows_by_base_key = defaultdict(list)
     for item in direct_rows:
@@ -599,15 +645,13 @@ def apply_direct_record_post_rules(direct_rows, current_year: str):
             unique_year = next(iter(unique_years))
             other_rows_all = []
             for other_year, items in all_rows_by_year.items():
-                if normalize_year_value(other_year) == unique_year:
-                    continue
-                if HISTORY_YEAR_VALUE and normalize_year_value(other_year) != normalize_year_value(HISTORY_YEAR_VALUE):
+                if not is_allowed_counterpart_year(unique_year, other_year, current_year):
                     continue
                 other_rows_all.extend(items)
 
             x = len(unique_rows)
             y = len(other_rows_all)
-            new_record = f"{x}-{y}"
+            new_record = RULE1_ONE_TO_ONE_RECORD if (x == 1 and y == 1) else f"{x}-{y}"
             other_ids = join_distinct_values([item.get("id_value") for item in other_rows_all])
 
             for item in unique_rows:
@@ -636,9 +680,7 @@ def apply_direct_record_post_rules(direct_rows, current_year: str):
             current_n = len(nonmatched_by_year.get(year, []))
             other_rows = []
             for other_year, items in nonmatched_by_year.items():
-                if normalize_year_value(other_year) == year:
-                    continue
-                if HISTORY_YEAR_VALUE and normalize_year_value(other_year) != normalize_year_value(HISTORY_YEAR_VALUE):
+                if not is_allowed_counterpart_year(year, other_year, current_year):
                     continue
                 other_rows.extend(items)
             other_n = len(other_rows)
@@ -744,7 +786,7 @@ def process_detail_sheet(ws) -> dict:
     for item in direct_rows:
         key = item["direct_key"]
         year = item["year"]
-        record = get_record_value_by_year(key, year, key_year_counter, years_for_key)
+        record = get_record_value_by_year(key, year, key_year_counter, years_for_key, current_year=current_year)
         item["record_direct"] = record
         if record == "matched":
             matched_rows_initial += 1
@@ -931,10 +973,12 @@ def backfill_direct_fields_to_main_sheet(wb, main_backfill_rows: dict[str, dict[
             missing_ids += 1
             continue
         raw_record = values.get(RECORD_DIRECT_COL, '')
-        # 每个主表编号一般只对应一个第三轮状态，若跨关系 Sheet 出现多个，优先 matched。
+        # 每个主表编号一般只对应一个第三轮状态，若跨关系 Sheet 出现多个，优先级：matched > 1-1 > 1-n > unique。
         states = [standardize_third_record(x)[0] for x in str(raw_record).split(';') if x]
         if 'matched' in states:
             state = 'matched'
+        elif '1-1' in states:
+            state = '1-1'
         elif '1-n' in states:
             state = '1-n'
         elif 'unique' in states:
@@ -943,17 +987,20 @@ def backfill_direct_fields_to_main_sheet(wb, main_backfill_rows: dict[str, dict[
             state = states[0] if states else ''
 
         similarity = values.get(THIRD_SIM_COL)
-        if state != 'matched':
+        if state not in {'matched', '1-1'}:
             similarity = None
 
         for row_idx in targets:
-            main_ws.cell(row=row_idx, column=out_cols[MATCH_WORD_COL], value=values.get(MATCH_WORD_COL) or None)
-            main_ws.cell(row=row_idx, column=out_cols[THIRD_KEY_COL], value=values.get(THIRD_KEY_COL) or None)
-            main_ws.cell(row=row_idx, column=out_cols[THIRD_TYPE_COL], value=state or None)
-            main_ws.cell(row=row_idx, column=out_cols[THIRD_RESULT_COL], value=values.get(EID_DIRECT_COL) or None)
+            main_ws.cell(row=row_idx, column=out_cols[MATCH_WORD_COL]).value = values.get(MATCH_WORD_COL) or None
+            main_ws.cell(row=row_idx, column=out_cols[THIRD_KEY_COL]).value = values.get(THIRD_KEY_COL) or None
+            main_ws.cell(row=row_idx, column=out_cols[THIRD_TYPE_COL]).value = state or None
+            main_ws.cell(row=row_idx, column=out_cols[THIRD_RESULT_COL]).value = values.get(EID_DIRECT_COL) or None
+            sim_cell = main_ws.cell(row=row_idx, column=out_cols[THIRD_SIM_COL])
             if similarity is not None:
-                cell = main_ws.cell(row=row_idx, column=out_cols[THIRD_SIM_COL], value=similarity)
-                cell.number_format = '0%'
+                sim_cell.value = similarity
+                sim_cell.number_format = '0%'
+            else:
+                sim_cell.value = None
             filled_rows += 1
 
     if main_ws.max_row >= 1:
