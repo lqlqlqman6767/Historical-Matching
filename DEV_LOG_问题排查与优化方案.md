@@ -10,7 +10,7 @@
 - **基线分支与标签**：`main` 分支 `39ddfcc` / 标签 **`v0-baseline`**（100% 未修改的原始代码 + `.gitignore`，已排除 `output/` 与 `__pycache__/`）
 - **当前开发分支**：`feat/stage3-optimize`
 - **随时一键回退到原始未改状态**：`git checkout v0-baseline` 或在 `main` 上保持不动；单步回退用 `git revert <commit>`
-- **后续绑定远程仓库推送**：`git remote add origin <你的仓库URL>` 后 `git push -u origin main feat/stage3-optimize --tags`
+- **远程仓库（origin）**：https://github.com/lqlqlqman6767/Historical-Matching.git （已绑定并推送 `main`、`feat/stage3-optimize` 及 `v0-baseline` 标签）
 
 ---
 
@@ -116,7 +116,7 @@
 - [x] **T4**：与业务方确认 5 项核心业务口径（R1–R6）
 - [x] **T5**：全量筛查 `D:\广东第三步匹配.xlsx`（25对24、26对25）并关联 24/25 源表归因，修正公安通用词跨省策略、发现广东 25 裸文本 & 户籍内外 & 1,196 行校区区分
 - [x] **T6**：创建并落盘本进度与交接文档（`DEV_LOG_问题排查与优化方案.md`）
-- [x] **T6.5（开发前置）**：已按方案 A 在 `relation_latest_cli_2_2` 初始化 Git 仓库，配置 `.gitignore` 排除 `output/` 与 `__pycache__/`，原始代码已提交到 `main`（`39ddfcc`）并打标签 `v0-baseline`，已切出开发分支 `feat/stage3-optimize`（待用户提供远程 URL 后即可绑定推送）
+- [x] **T6.5（开发前置）**：已按方案 A 在 `relation_latest_cli_2_2` 初始化 Git 仓库，配置 `.gitignore` 排除 `output/` 与 `__pycache__/`，原始代码已提交到 `main`（`39ddfcc`）并打标签 `v0-baseline`，已切出开发分支 `feat/stage3-optimize`，并已绑定推送至 GitHub 远程仓库 `https://github.com/lqlqlqman6767/Historical-Matching.git`
 - [x] **T6.8**：完成新手业务说明书拆解，确认样本 1/2/3 均符合业务、规则 1 的 60% 保留原样、主攻方向锁定提词器跨 30 省/全历年优化
 - [x] **T7（P0-1，2026-12-16 v1 已完成并自查通过）**：修改 `run_relation_direct_match.py`（规则 1 `1-1` 改输出 `第三次匹配类型=1-1` + `相似度=60%` 且保留编号回填；规则 2 `1-1` 保持 `matched` + `60%`；修复 `HISTORY_YEAR_VALUE` 双向对称过滤 Bug；顺手修复 `openpyxl` `value=None` 清空单元格坑），通过全部单元测试 + 5 份真实工作簿（安徽 25/26、广东 25/26、宁夏 25）端到端沙箱 Diff 自查（0 回归、0 撞车、0 格式错误、0 内部标记泄漏）
 - [ ] **T7.5（待迭代·R5 冲突红线拦截）**：规则 2 恢复的 60% 现阶段全部走人工复查；待更多省份数据沉淀、摸清各省各院校跨年规则共性后，再评估上线严格版冲突红线拦截（定向县区、单一性别、军兵种、户籍内外冲突，避开 `智慧城市` / `深圳市=深圳市内` 等误伤）
